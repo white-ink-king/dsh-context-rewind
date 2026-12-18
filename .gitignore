@@ -1,0 +1,8 @@
+node_modules/
+coverage/
+*.tgz
+.tmp/
+tmp-data/
+*.log
+.DS_Store
+Thumbs.db
