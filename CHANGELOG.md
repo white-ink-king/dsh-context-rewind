@@ -2,6 +2,29 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-21
+
+### Added
+
+- Sensible-by-default secret handling: built-in sensitive credential patterns are excluded from snapshots unless config `includeSensitive: true`; per-root `.dshignore` (up to 1 MiB), config `excludeGlobs`, and `include_sensitive` on prepare/one-step to permit restoring sensitive files that were already captured. Plans report active exclusions and a warning when requested restoration cannot cover files that were never captured.
+- Persistent workspace scan cache (`scanCache`, `<dataDir>/scan-cache.json`) with bounded entries, serialized delayed writes, corrupt-file fallback, and blob-presence validation.
+- Optional blob encryption via the passphrase environment variable named by `keyEnv` (default `DSH_CONTEXT_REWIND_KEY`): scrypt key derivation, AES-256-GCM authenticated encryption with AAD bound to the plaintext SHA-256, and `store-encrypt` / `npm run encrypt` for migrating existing plaintext blobs. Metadata remains plaintext.
+- Cooperative store-level lock (`<dataDir>/locks/store.lock`) serializing snapshots, restores, encryption and GC across cooperating processes; it is reentrant and does not steal locks from live owners.
+- Branch-switch handoff records and identifier-only host routes plus a Web client half (`client.js`) in the composer dock. It shows a localized prompt, switches the browser workspace to the new branch after the source session is idle (with a short visible countdown) or on user action, and does not switch the server-side agent context. Unhandled prompts expire after 24 hours; stale/mismatched acknowledgements are rejected, and the client guards switch/dismiss choices locally so a failed ack cannot cause repeated switching after a remount.
+- New tests for exclusions/`.dshignore`, persistent cache and encrypted storage, handoff routes, and the client module contract.
+
+### Changed
+
+- `context_rewind_prepare` and `context_rewind` accept `include_sensitive`; restore/diff verification honors the effective exclusion policy and reports `exclusions` in the plan response.
+- GC and blob-encryption migration now run through store-level locking; the `gc` CLI reports/cleans under that lock and no longer relies on DSH being fully idle for correctness (running idle is still recommended).
+- Snapshotter uses the persistent scan cache with exclusion-aware scans and flushes the cache after scans; plan/transaction records carry the effective exclusion policy for drift checks and restore verification.
+- Documentation, Skill, security policy and contribution guide updated for sensitive-data handling, encryption, cache, handoff/client behavior, storage layout and v0.4.0 release.
+
+### Security
+
+- `.dshignore` and user exclusion negation cannot override built-in sensitive deny patterns; keys live only in the environment and are never written to snapshots, logs or error objects.
+- `include_sensitive` cannot invent missing snapshots: it only allows restoring sensitive files that were captured when snapshots were taken, and restores leave currently excluded sensitive files untouched.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

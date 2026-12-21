@@ -72,12 +72,14 @@
 | `restore_files` | boolean | 是否在分支后恢复文件，默认 `true`；`false` 表示只回退对话 |
 | `checkpoint_id` | string | 可选，指定一个不晚于保留前缀的检查点；省略时自动选最新可用检查点 |
 | `overwrite_drift` | boolean | 允许在检测到外部漂移或无法确认漂移时继续，默认 `false`；仅在用户明确同意覆盖时使用 |
+| `include_sensitive` | boolean | 是否允许恢复目标快照中**已经捕获**的敏感文件，默认跟随配置 `includeSensitive`；无法补回从未捕获的敏感文件，也不会删除当前未被捕获的敏感文件。事后传入不能扩大快照覆盖范围 |
 | `note` | string | 可选备注（最多 4000 字符） |
 
 成功返回的关键字段：
 
 - `planId`、`status: "prepared"`、`sourceSessionId`
 - `boundary`：`{ seq, kind, label, stable }`
+- `exclusions`：本次生效的排除摘要（规则数、敏感规则数、`includeSensitive`、`excludeGlobs` 等）；目标快照中未被捕获的敏感文件不会因 `include_sensitive` 事后补回
 - `forkAtSeq` / `retainedThroughSeq`：新分支保留 `0..forkAtSeq`；before-user 边界会保留到 `target_seq - 1`
 - `discarded`：`fromSeq`、`toSeq`、`eventCount`、`typeCounts`、`nonReadOnlyCalls[]`、`unknownToolCalls[]`
 - `checkpoint`：`{ id, anchorSeq, coversThroughSeq, snapshotId, trigger }` 或 `null`（`restore_files:false`）
@@ -120,7 +122,7 @@
 
 - 重复提交已创建的分支会返回 `ok: true, alreadyBranched: true`，不会再次 fork。
 - 失败码：`FORK_FAILED`（计划退回 `prepared`，可重试）、`BRANCH_VERIFY_FAILED`、`PLAN_STALE`、`PREFIX_MISMATCH`、`PLAN_IN_PROGRESS`、`PLAN_STATE` 等。
-- 成功后当前会话已 retired，**切换 `branch.sessionId` 对应的会话继续**，不要继续在当前会话执行可变操作。
+- 成功后当前会话已 retired，会在 `<dataDir>/handoffs/` 写入一条只含会话/计划标识符的切换提示；**切换 `branch.sessionId` 对应的会话继续**，不要继续在当前会话执行可变操作。Web 客户端半加载时，输入框上方的提示卡可在源会话空闲后自动切到分支，或由用户手动点击；CLI/未加载客户端半时由用户手动切换。
 
 ### phase = "restore"
 
@@ -143,7 +145,7 @@
 
 ## context_rewind
 
-用户已明确确认目标后的一步式回退：在同一个工具调用内执行 `prepare` → `branch` → `restore`。写入副作用、退役当前会话和 GUI 切换限制与上面的两阶段流程相同；没有自动切换当前 agent 会话的能力。
+用户已明确确认目标后的一步式回退：在同一个工具调用内执行 `prepare` → `branch` → `restore`。写入副作用、退役当前会话和会话切换限制与上面的两阶段流程相同。Web 客户端半加载时，分支切换提示卡可在源会话空闲后把浏览器工作区切到新分支；否则仍需用户手动打开新会话。服务端不会自动切换当前 agent 的会话上下文。
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
@@ -151,6 +153,7 @@
 | `restore_files` | boolean | 是否恢复文件，默认 `true`；`false` 只建分支 |
 | `checkpoint_id` | string | 可选，显式指定不晚于保留前缀的检查点 |
 | `overwrite_drift` | boolean | 允许在漂移/无法确认漂移时继续，默认 `false`；仅在用户确认后使用 |
+| `include_sensitive` | boolean | 是否允许恢复目标快照中已捕获的敏感文件，默认跟随配置；不能补回从未捕获的文件 |
 | `note` | string | 可选备注（最多 4000 字符） |
 
 行为与返回：
@@ -171,13 +174,15 @@
 2. `$DSH_HOME/profiles/$DSH_PROFILE/context-rewind`（未设置时 `DSH_HOME` 默认为 `~/.dsh`，`DSH_PROFILE` 默认 `default`）
 3. `$DSH_PROFILE_DIR/context-rewind`
 
-目录结构：`sessions/<sessionId>/`（快照元数据、检查点、工具覆盖记录、绑定关系、退役标记、计划、事务）、`trees/`（按 `treeDigest` 内容寻址的不可变工作区树，快照 v2 引用它；旧的 v1 内联工作区仍可读取）、`objects/`（按 sha256 存储的文件内容）、`locks/`（工作区锁）、`restore-quarantine/`（恢复时被替换的文件）。
+目录结构：`snapshots/<snapshotId>.json`（快照元数据）、`trees/`（按 `treeDigest` 内容寻址的不可变工作区树，快照 v2 引用它；旧的 v1 内联工作区仍可读取）、`objects/<xx>/<sha256>.data`（文件 blob）、`sessions/<encodedSessionId>/checkpoints/`（检查点）、`sessions/<encodedSessionId>/checkpoint-index.json`（轻量索引）、`sessions/<encodedSessionId>/calls/`（工具覆盖记录）、`sessions/<encodedSessionId>/retired.json`（退役标记）、`plans/`（回退计划）、`transactions/`（恢复事务日志）、`quarantine/<txId>/`（恢复时被替换的文件；回滚失败时保留现场）、`bindings.json`（父子谱系绑定）、`locks/`（工作区根锁与存储级 `store.lock`）、`handoffs/<hash>.json`（分支切换提示，仅标识符）、`scan-cache.json`（持久化扫描缓存）、`crypto.json`（加密盐）。
 
-快照去重：同一会话内工作区扫描摘要未变化时，检查点复用已有快照；不同快照共享相同的 `trees` 与 blob。并发写入同一内容寻址文件时容忍竞争。
+快照去重：同一会话内工作区扫描摘要未变化时，检查点复用已有快照；不同快照共享相同的 `trees` 与 blob。并发写入同一内容寻址文件时容忍竞争。扫描缓存按文件绝对路径记录 `lstat` 元数据指纹与 SHA-256，指纹未变且 blob 存在时复用摘要；损坏的缓存会改名为 `*.corrupt-*` 并回退为重新扫描。
 
 检查点列表使用每会话轻量索引 `checkpoint-index.json`（缺失或与检查点目录不一致时自动重建），不改变检查点数据格式。
 
-`scripts/store-gc.mjs` 提供存储报告、检查点保留与清理；建议 DSH 空闲时运行，且不与另一个写入进程并发使用：
+默认排除 `.git` 等目录、内置敏感凭据规则、配置 `excludeGlobs` 与每根 `.dshignore`（限制 1 MiB）；只有配置 `includeSensitive: true` 后生成的快照才会捕获内置敏感规则匹配的文件。文件内容默认以明文 SHA-256 寻址存储；宿主设置 `keyEnv` 后新写入的 blob 以 AES-256-GCM 密文保存，元数据仍为明文。
+
+`scripts/store-gc.mjs` 提供存储报告、检查点保留与清理；GC 经 `locks/store.lock` 与插件快照/恢复/存储写入及 `store-encrypt` 串行化，但仍建议 DSH 空闲时运行：
 
 ```bash
 node scripts/store-gc.mjs --report              # 仅输出存储报告
@@ -188,5 +193,7 @@ node scripts/store-gc.mjs --data-dir <dir>      # 显式数据目录
 ```
 
 `--keep N` 仅作用于成功检查点；未完成计划/事务引用的检查点、缺口检查点、分支谱系所需快照与活跃状态会被保留。默认不自动淘汰检查点，必须显式传 `--keep`。清理会移除被淘汰检查点的快照以及不再被引用的 blobs 与孤儿树。
+
+加密迁移在 `keyEnv` 口令已设置的前提下运行 `node scripts/store-encrypt.mjs --data-dir <dir>`（可先加 `--dry-run`），可重复执行，已加密 blob 会跳过；`--key-env NAME` 指定口令环境变量名。缺失密钥读取密文报 `ENCRYPTED_BLOB_KEY_MISSING`，口令不匹配/密文损坏报 `BLOB_DECRYPT_FAILED`，加解密时未配置口令报 `ENCRYPTION_KEY_MISSING`。`.dshignore` 超限或非普通文件报 `DSHIGNORE_TOO_LARGE`。
 
 配置 `extraReadOnlyTools` 支持 `*` 通配符（例如 `context_history_*`）；通配符是调用方显式声明的只读策略。

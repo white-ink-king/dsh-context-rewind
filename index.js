@@ -6,6 +6,8 @@ import { Snapshotter, isSubagentSession, sessionCwdOf } from './lib/snapshotter.
 import { isReadOnlyTool, isPluginHistoryTool } from './lib/session-analysis.js'
 import { recoverInterruptedTransactions } from './lib/restore.js'
 import { registerContextRewindTools, reconcileBranchingPlans } from './lib/tools.js'
+import { HandoffStore, registerHandoffRoutes } from './lib/handoff.js'
+import { DEFAULT_KEY_ENV } from './lib/crypto.js'
 import { errorMessage, resolveDshDataDir } from './lib/util.js'
 
 export const name = 'context-rewind'
@@ -62,11 +64,21 @@ function positiveInt(value, fallback) {
 function normalizeConfig(rawConfig, ctx) {
   const raw = rawConfig && typeof rawConfig === 'object' ? rawConfig : {}
   const dataDir = resolveDshDataDir(raw)
+  const excludeGlobs = Array.isArray(raw.excludeGlobs)
+    ? [...new Set(raw.excludeGlobs.map((item) => String(item).trim()).filter(Boolean))]
+    : []
+  const keyEnv = typeof raw.keyEnv === 'string' && raw.keyEnv.trim().length > 0
+    ? raw.keyEnv.trim()
+    : DEFAULT_KEY_ENV
   return {
     dataDir,
     extraRoots: Array.isArray(raw.extraRoots)
       ? raw.extraRoots.map((item) => String(item)).filter(Boolean)
       : [],
+    excludeGlobs,
+    includeSensitive: raw.includeSensitive === true,
+    scanCache: raw.scanCache !== false,
+    keyEnv,
     maxFileBytes: positiveInt(raw.maxFileBytes, DEFAULT_MAX_FILE_BYTES),
     maxFiles: positiveInt(raw.maxFiles, DEFAULT_MAX_FILES),
     maxExtractChars: positiveInt(raw.maxExtractChars, DEFAULT_MAX_EXTRACT_CHARS),
@@ -103,9 +115,11 @@ function pendingKeyOf(exec) {
 export async function apply(ctx, rawConfig = {}) {
   const config = normalizeConfig(rawConfig, ctx)
   const { dataDir, logger } = config
-  const store = new RewindStore(dataDir)
+  const store = new RewindStore(dataDir, { keyEnv: config.keyEnv })
   await store.init()
   const snapshotter = new Snapshotter({ store, config, dataDir })
+  const handoffs = new HandoffStore(dataDir)
+  await handoffs.init()
 
   try {
     await recoverInterruptedTransactions({ store, config, logger })
@@ -167,6 +181,20 @@ export async function apply(ctx, rawConfig = {}) {
     ctx.on('dispose', register())
   } else {
     register()
+  }
+
+  if (typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['connection'], (scope) => {
+        if (typeof scope.effect === 'function') {
+          scope.effect(() => registerHandoffRoutes(scope.connection, handoffs, logger))
+        } else {
+          registerHandoffRoutes(scope.connection, handoffs, logger)
+        }
+      })
+    } catch (error) {
+      logWarn(logger, 'handoff web routes could not be registered', error)
+    }
   }
 
   async function writeSkipped(entry, reason) {

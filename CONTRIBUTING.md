@@ -22,25 +22,33 @@ Useful commands:
 ```bash
 npm run benchmark -- --files 100,1000,10000
 node scripts/store-gc.mjs --data-dir ./tmp-data --dry-run
+npm run encrypt -- --dry-run --data-dir ./tmp-data
 ```
 
 ## Where the code lives
 
 | Path | Responsibility |
 | --- | --- |
-| `index.js` | Plugin `apply`, config defaults, hooks, cleanup, built-in Skill registration |
+| `index.js` | Plugin `apply`, config defaults, hooks, cleanup, route registration, built-in Skill registration |
+| `client.js` | Web client half: composer-dock branch-switch prompt (uses the host UI's slots, `uiWorkspace.openSession` and locale services) |
 | `lib/scan.js`, `lib/snapshotter.js` | Workspace scanning, stat-fingerprint cache, snapshot manifests and shared trees |
-| `lib/store.js` | Persistent store, checkpoint index, plans, journals, blobs, GC and storage reports |
+| `lib/scan-cache.js` | Persistent scan cache (`<dataDir>/scan-cache.json`) with corrupt-file fallback |
+| `lib/exclude.js` | Built-in sensitive patterns, `.dshignore` and `excludeGlobs` matching |
+| `lib/crypto.js` | scrypt passphrase derivation and AES-256-GCM blob encryption |
+| `lib/handoff.js` | Branch-switch handoff store and identifier-only host routes |
+| `lib/store.js` | Persistent store, checkpoint index, plans, journals, blobs, encryption migration, GC and storage reports |
 | `lib/restore.js` | Restore planning, transactional apply/rollback, fault-injection hooks, path safety |
 | `lib/session-analysis.js` | Timeline/outline/extract/search, regex validation and search time budget |
 | `lib/tool-*.js`, `lib/tools.js` | Tool handlers, schemas, shared argument validation and registration |
 | `lib/branch-resume.js` | Branch continuation and startup reconciliation of interrupted branch plans |
+| `lib/lock.js` | Root locks and cooperative store-level lock (reentrant, live-owner aware) |
+| `scripts/store-encrypt.mjs` | CLI to encrypt existing plaintext blobs under the store lock |
 | `skills/context-rewind/` | User-facing Skill instructions and tool reference |
 
 ## Development rules
 
 - Keep `apply()` in `index.js` returning `undefined` from its async function. Cordis treats a returned object as an invalid effect.
-- The plugin cannot switch the active GUI/agent session. Any change to rewind behavior must keep returning `branch.sessionId` and the session-switch guidance.
+- The plugin does not switch the server-side agent context. Any change to rewind behavior must keep returning `branch.sessionId` and session-switch guidance. Browser workspace switching belongs to `client.js`: the host writes an identifier-only handoff record, and the client uses `uiWorkspace.openSession` only when the source session is open and idle; it never transfers conversation text or implies the server-side context switched.
 - Workspace mutation is limited to explicit restore/rollback operations inside `lib/restore.js`; outline, search, extract and prepare must stay read-only.
 - New persistence fields must remain compatible with existing v1/v2 data in `dataDir`. Prefer additive fields and test both old and new shapes.
 - Any new filesystem path must be validated with the existing realpath/path-containment helpers before write, delete, rename or quarantine operations.
@@ -77,5 +85,5 @@ Before opening a PR:
 
 1. Update `version` in `package.json` and `package-lock.json`, and add the `CHANGELOG.md` entry.
 2. Land the release commit on `main` and confirm CI is green.
-3. Push a matching tag (`v0.3.0`). The release workflow verifies the tag equals `package.json` version, runs tests, packs the tarball and attaches it to a GitHub Release.
+3. Push a matching tag (`v0.4.0`). The release workflow verifies the tag equals `package.json` version, runs tests, packs the tarball and attaches it to a GitHub Release.
 4. The tarball URL is then used in the README installation command.

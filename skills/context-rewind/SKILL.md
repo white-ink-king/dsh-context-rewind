@@ -74,7 +74,7 @@ description: 精确回溯 DeepSeek Harness 会话历史并撤销其后产物：�
 - 成功后当前会话被标记为 retired；之后在当前会话里调用可变工具会被拒绝，`prepare` 和 `phase=branch` 也会返回 `SESSION_RETIRED`（`outline` / `extract` 仍可只读查看历史）。响应里的 `branch.sessionId` 是新分支会话的 id，`branch.cutSeq` 是切点。
 - 同一计划重复调用 `phase=branch` 是幂等的，不会重复创建分支。
 - `filesRestore: "skipped"`（即 `restore_files: false`）时计划已经 `committed`，不需要再 restore；只需要切换到新分支会话继续。
-- `filesRestore: "pending"` 时，**停止在当前（已退役）会话里工作**，告诉用户切到 `branch.sessionId` 这个会话；文件尚未改变，必须在新分支会话里完成下一步。
+- `filesRestore: "pending"` 时，**停止在当前（已退役）会话里工作**，告诉用户切到 `branch.sessionId` 这个会话；文件尚未改变，必须在新分支会话里完成下一步。若宿主加载了本包的 Web 客户端半，输入框上方会出现切换提示卡（源会话空闲后自动切到分支，也可手动进入）；不要假设已经切换，以当前会话与返回提示为准。
 - 失败时看 `error.code`：`FORK_FAILED` 可以重试；`PLAN_STALE` / `PREFIX_MISMATCH` 需要重新 `prepare`；`BRANCH_VERIFY_FAILED` 表示分支前缀校验失败，不要继续回退，向用户报告分支 id 和错误详情。若插件在中途重启，宿主启动对账会补全或回滚中断的分支创建；仍返回失败时不要手工改计划文件。
 
 ### 4. 在分支会话中回退文件
@@ -105,21 +105,23 @@ description: 精确回溯 DeepSeek Harness 会话历史并撤销其后产物：�
 - 成功返回 `ok: true, oneStep: true, phase: "complete"`，包含 `planId`、`sourceSessionId`、`branchSessionId`、`branch`（分支阶段响应）、`restore`（文件恢复响应）和 `next`。当前会话已被退役，需要切到 `next.branchSessionId` 对应会话继续。
 - 若 `restore_files: false`，只创建分支，返回 `phase: "branched"`、`restore: null`；文件保持原样。
 - 若分支已创建但文件恢复被拒绝（例如 `WORKSPACE_DRIFT`、`BLOB_MISSING`），返回 `ok: false, phase: "branch_created_restore_failed"`，仍带有 `branchSessionId` 和 `branch` 信息。**不要重复调用一步式工具**；切换到 `branchSessionId` 后用 `context_rewind_commit { "phase": "restore", "plan_id": "..." }` 重试，或在用户同意后带 `"overwrite_drift": true`。
-- 一步式不会自动切换 GUI 会话，也不会撤销网络/外部副作用；执行前仍要遵守模式 B 的确认与漂移说明。不确定时优先使用 `prepare` 两阶段流程。
+- 一步式不会撤销网络/外部副作用；执行前仍要遵守模式 B 的确认与漂移说明。Web 客户端半加载时，切换提示卡会在源会话空闲后把浏览器工作区切到分支；否则仍需要用户手动打开新会话。不确定时优先使用 `prepare` 两阶段流程。
 
 ## 会话继续与谱系
 
 - 新分支通过父会话的 `cutSeq` 关联，父会话的检查点与工具调用覆盖记录会复制到分支。
 - 分支中仍可以用 `outline` / `extract` 查看父会话和祖先；默认不能跨到无关的兄弟会话。
-- 当前运行中的 agent 不会自动切换会话；分支提交后需要用户在新会话中继续（由宿主会话列表/URL 切换）。在此之前不要假装文件已经回退完成。
+- 服务端不会自动把当前 agent 的上下文切换到新分支；Web 客户端半只负责浏览器工作区的跳转（可能自动或由用户点击），不代表服务端会话已切换。分支提交后需要用户在新会话中继续（客户端提示卡、宿主会话列表或 URL）；在此之前不要假装文件已经回退完成。
 - 旧会话保留为审计历史，不要删除它的数据目录。
 
 ## 安全与数据治理
 
 - 恢复只覆盖快照根（cwd + `extraRoots`）内的普通文件；符号链接/联接点越界、`dataDir` 位于恢复根内部或根为文件系统根都会被拒绝。不要尝试通过链接、手工改 `dataDir` 或编辑快照数据库绕过这些限制；遇到拒绝时说明原因和计划中的 `gaps` / `excludedRules`。
-- 文件内容未加密；不要把快照目录当公共目录。快照只覆盖文件，不撤销网络、消息、数据库、外部进程或子代理副作用。
-- 检查点列表现由每会话 `checkpoint-index.json` 加速（缺失/过期会自动重建），不需要手动维护。用户要求查看/清理存储或旧检查点时，先运行 `node scripts/store-gc.mjs --report` 或加 `--dry-run`，确认后再用 `--keep N`；清理必须在 DSH 空闲时进行，不要直接删数据目录。未完成计划/事务、缺口检查点、分支谱系所需快照不会被保留策略删除。
-- 需要完整参数、返回字段、存储与 GC 细节时读 `references/tools.md` 与插件 README。
+- 默认不会捕获敏感凭据文件（`.env`、私钥、SSH/AWS/GPG/Kube 凭据、常见 `credentials.*` / `secrets.*` 等），`.dshignore` 与 `excludeGlobs` 的 `!` 不能放行内置敏感规则。只有配置 `includeSensitive: true` 后生成的快照才包含这些文件。工具参数 `include_sensitive: true` 仅允许恢复目标快照中**已经捕获**的敏感文件，无法补回从未捕获的内容，也不会删除当前未被捕获的敏感文件；遇到这类请求要先向用户说明。
+- 快照的 blob 默认是明文，但可由宿主通过 `keyEnv` 指定的环境变量口令启用 AES-256-GCM 加密（新写入加密，旧明文需用 `store-encrypt` 迁移）；缺失或错误口令会让相关读取/恢复失败。所有元数据（路径、树、计划、检查点、handoff、缓存）仍是明文，文件内容加密不等于全盘加密。不要把 `dataDir` 当公共目录。
+- 快照只覆盖文件，不撤销网络、消息、数据库、外部进程或子代理副作用。
+- 检查点列表现由每会话 `checkpoint-index.json` 加速（缺失/过期会自动重建），扫描缓存会持久化到 `scan-cache.json`（损坏会回退为重新扫描），不需要手动维护。用户要求查看/清理存储或旧检查点时，先运行 `node scripts/store-gc.mjs --report` 或加 `--dry-run`，确认后再用 `--keep N`；GC 与加密迁移通过 store 锁串行化，不必独占运行，但仍建议 DSH 空闲并确认预览结果，不要直接删数据目录。未完成计划/事务、缺口检查点、分支谱系所需快照不会被保留策略删除。
+- 需要完整参数、返回字段、存储、加密与 GC 细节时读 `references/tools.md` 与插件 README。
 
 ## 快速错误对照
 
@@ -139,6 +141,9 @@ description: 精确回溯 DeepSeek Harness 会话历史并撤销其后产物：�
 | `NOT_BRANCH_SESSION` / `LINEAGE_MISMATCH` | 必须在对应分支会话里执行 restore |
 | `PLAN_STALE` / `PREFIX_MISMATCH` | 会话历史在准备后变化；重新 `prepare` |
 | `BLOB_MISSING` | 快照引用的文件内容缺失；不要继续恢复，检查数据目录 |
+| `DSHIGNORE_TOO_LARGE` | 根目录的 `.dshignore` 超过 1 MiB 或不是普通文件；让用户精简/移除后再试 |
+| `ENCRYPTED_BLOB_KEY_MISSING` | 存在密文 blob 但宿主环境缺少 `keyEnv` 口令；让用户注入正确口令，不要绕过错误 |
+| `BLOB_DECRYPT_FAILED` / `ENCRYPTION_KEY_MISSING` | 口令不匹配/密文损坏或加解密时未配置口令；确认口令未变，旧密文没有口令无法恢复 |
 | `RESTORE_FAILED_ROLLED_BACK` | 恢复失败但已回滚到恢复前状态；修复原因后在同一分支重试 `phase=restore` |
 | `RESTORE_INTERRUPTED` | 恢复中断且未干净回滚；保留现场并人工检查隔离目录 |
 | `branch_created_restore_failed` | 一步式已建分支但文件恢复失败；切到 `branchSessionId` 后用 `commit phase=restore` 重试，不要重复一步式调用 |

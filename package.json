@@ -1,6 +1,6 @@
 {
   "name": "dsh-context-rewind",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "Precise session history extraction and transactional workspace rewind for DeepSeek Harness, with a context-rewind Skill.",
   "license": "MIT",
@@ -28,10 +28,12 @@
   },
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "client.js",
     "lib",
     "skills",
     "scripts",
@@ -41,15 +43,25 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/rewind.integration.test.mjs test/rewind.edge.test.mjs test/rewind.optimization.test.mjs test/rewind.security.test.mjs test/rewind.recovery.test.mjs test/rewind.branch-recovery.test.mjs test/rewind.search-safety.test.mjs test/rewind.retention.test.mjs test/plugin-lifecycle.test.mjs",
-    "test:coverage": "node --test --experimental-test-coverage --test-coverage-lines=75 --test-coverage-functions=70 --test-coverage-branches=65 test/rewind.integration.test.mjs test/rewind.edge.test.mjs test/rewind.optimization.test.mjs test/rewind.security.test.mjs test/rewind.recovery.test.mjs test/rewind.branch-recovery.test.mjs test/rewind.search-safety.test.mjs test/rewind.retention.test.mjs test/plugin-lifecycle.test.mjs",
+    "test": "node --test test/rewind.integration.test.mjs test/rewind.edge.test.mjs test/rewind.optimization.test.mjs test/rewind.security.test.mjs test/rewind.recovery.test.mjs test/rewind.branch-recovery.test.mjs test/rewind.search-safety.test.mjs test/rewind.retention.test.mjs test/plugin-lifecycle.test.mjs test/rewind.exclusion.test.mjs test/rewind.storage.test.mjs test/rewind.handoff.test.mjs",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-lines=75 --test-coverage-functions=70 --test-coverage-branches=65 test/rewind.integration.test.mjs test/rewind.edge.test.mjs test/rewind.optimization.test.mjs test/rewind.security.test.mjs test/rewind.recovery.test.mjs test/rewind.branch-recovery.test.mjs test/rewind.search-safety.test.mjs test/rewind.retention.test.mjs test/plugin-lifecycle.test.mjs test/rewind.exclusion.test.mjs test/rewind.storage.test.mjs test/rewind.handoff.test.mjs",
     "lint": "eslint .",
     "benchmark": "node scripts/benchmark.mjs",
-    "gc": "node scripts/store-gc.mjs"
+    "gc": "node scripts/store-gc.mjs",
+    "encrypt": "node scripts/store-encrypt.mjs"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   },
   "devDependencies": {

@@ -7,6 +7,14 @@ export default [
   },
   js.configs.recommended,
   {
+    files: ['client.js'],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+      },
+    },
+  },
+  {
     files: ['**/*.js', '**/*.mjs'],
     languageOptions: {
       ecmaVersion: 'latest',
